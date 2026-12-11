@@ -1,0 +1,163 @@
+name: Hunt for Arm capacity
+
+# Keeps retrying the Always Free Arm VM launch (infra/oci/provision.ps1) so a laptop doesn't
+# have to stay on. Each run retries for about 5.5 hours; a new run starts every 6 hours.
+# Once the VM exists the workflow posts to Discord (if configured) and disables itself.
+#
+# Setup and the secrets it needs: docs/arm-capacity-workflow.md
+#
+# This repo is public, so these logs are public. The script never prints the VM's IP, and
+# every OCID and key comes from a secret, which GitHub masks in the log.
+
+on:
+  schedule:
+    - cron: '7 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write # only to disable this workflow once the VM exists
+
+# Never two hunters at once (a manual run waits for the scheduled one, and vice versa).
+concurrency:
+  group: arm-capacity
+  cancel-in-progress: false
+
+jobs:
+  hunt:
+    name: Try to launch the Arm VM
+    runs-on: ubuntu-latest
+    timeout-minutes: 350 # GitHub's hard limit is 360
+    env:
+      OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: 'True'
+      SUPPRESS_LABEL_WARNING: 'True'
+    steps:
+      - name: Check the secrets are set
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
+          OCI_ADMIN_CIDR: ${{ secrets.OCI_ADMIN_CIDR }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+        run: |
+          missing=""
+          for name in OCI_USER_OCID OCI_TENANCY_OCID OCI_FINGERPRINT OCI_REGION OCI_PRIVATE_KEY \
+                      OCI_COMPARTMENT_OCID OCI_ADMIN_CIDR SSH_PUBLIC_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see docs/arm-capacity-workflow.md)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Install the OCI CLI
+        run: |
+          pipx install oci-cli
+          oci --version
+
+      - name: Write the OCI config, SSH key and settings
+        env:
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_KEY_PASSPHRASE: ${{ secrets.OCI_KEY_PASSPHRASE }}
+          OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
+          OCI_ADMIN_CIDR: ${{ secrets.OCI_ADMIN_CIDR }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          UBUNTU_VERSION: ${{ vars.OCI_UBUNTU_VERSION || '26.04' }}
+          OCPUS: ${{ vars.OCI_OCPUS || '2' }}
+          MEMORY_GB: ${{ vars.OCI_MEMORY_GB || '12' }}
+          BOOT_VOLUME_GB: ${{ vars.OCI_BOOT_VOLUME_GB || '100' }}
+        run: |
+          umask 077
+          mkdir -p ~/.oci ~/.ssh
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/oci_api_key.pem
+          {
+            echo '[DEFAULT]'
+            echo "user=$OCI_USER_OCID"
+            echo "fingerprint=$OCI_FINGERPRINT"
+            echo "tenancy=$OCI_TENANCY_OCID"
+            echo "region=$OCI_REGION"
+            echo "key_file=$HOME/.oci/oci_api_key.pem"
+            if [ -n "$OCI_KEY_PASSPHRASE" ]; then echo "pass_phrase=$OCI_KEY_PASSPHRASE"; fi
+          } > ~/.oci/config
+          printf '%s\n' "$SSH_PUBLIC_KEY" > ~/.ssh/oracle_mc.pub
+
+          # The script resolves ociCli as a path, so give it the full one.
+          jq -n \
+            --arg ociCli "$(command -v oci)" \
+            --arg compartmentId "$OCI_COMPARTMENT_OCID" \
+            --arg adminCidr "$OCI_ADMIN_CIDR" \
+            --arg ubuntuVersion "$UBUNTU_VERSION" \
+            --argjson ocpus "$OCPUS" \
+            --argjson memoryGb "$MEMORY_GB" \
+            --argjson bootVolumeGb "$BOOT_VOLUME_GB" \
+            '{ociCli: $ociCli, ociConfigPath: "~/.oci/config", compartmentId: $compartmentId,
+              adminCidr: $adminCidr, sshPublicKeyPath: "~/.ssh/oracle_mc.pub",
+              ubuntuVersion: $ubuntuVersion, ocpus: $ocpus, memoryGb: $memoryGb,
+              bootVolumeGb: $bootVolumeGb}' > infra/oci/settings.json
+
+      - name: Is the Arm VM already there?
+        id: before
+        env:
+          OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
+        run: |
+          out="$(oci compute instance list --compartment-id "$OCI_COMPARTMENT_OCID" --all)"
+          [ -n "$out" ] || out='{}' # the CLI prints nothing when there are no instances
+          count="$(printf '%s' "$out" | jq '[.data[]? | select(.shape == "VM.Standard.A1.Flex"
+                    and (."lifecycle-state" | IN("TERMINATED", "TERMINATING") | not))] | length')"
+          if [ "$count" -gt 0 ]; then
+            echo "The Arm VM already exists. Nothing to do."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Retry the launch until Oracle has capacity
+        id: hunt
+        if: steps.before.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          try {
+            ./infra/oci/provision.ps1 -RetrySeconds 60 -MaxMinutes 320
+            "launched=true" | Out-File -Append $env:GITHUB_OUTPUT
+            "### The Always Free Arm VM is up" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          }
+          catch {
+            if ($_.Exception.Message -match '^Gave up after') {
+              Write-Host "Still no Arm capacity. The next scheduled run will keep trying."
+              "No Arm capacity this run: $($_.Exception.Message)" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+              exit 0
+            }
+            throw
+          }
+
+      - name: Tell the crew on Discord
+        if: steps.hunt.outputs.launched == 'true'
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "No DISCORD_WEBHOOK_URL secret; skipping."
+            exit 0
+          fi
+          curl -fsS -H 'Content-Type: application/json' \
+            -d '{"content":"Oracle had Arm capacity: the Always Free VM mc-server is up. Run provision.ps1 locally to get its IP, then set it up and move the world over."}' \
+            "$DISCORD_WEBHOOK_URL"
+
+      - name: Turn this workflow off
+        if: steps.before.outputs.exists == 'true' || steps.hunt.outputs.launched == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/arm-capacity.yml/disable"
+
+      - name: Remove the key and config from the runner
+        if: always()
+        run: rm -rf ~/.oci ~/.ssh/oracle_mc.pub infra/oci/settings.json

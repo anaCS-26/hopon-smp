@@ -26,6 +26,10 @@
 .PARAMETER MaxAttempts
     Give up after this many launch attempts. 0 means keep trying.
 
+.PARAMETER MaxMinutes
+    Give up once this many minutes have passed since the first launch attempt. 0 means no limit.
+    Used by the scheduled GitHub workflow so each run ends before the 6-hour job limit.
+
 .PARAMETER Temporary
     Launch the stop-gap x86 VM 'mc-temp' (VM.Standard.E5.Flex, 2 OCPU / 12 GB, 50 GB boot) instead
     of the Always Free Arm VM. It is NOT free: it is paid for by the 30-day trial credit and Oracle
@@ -39,6 +43,7 @@ param(
     [switch]$DryRun,
     [int]$RetrySeconds = 60,
     [int]$MaxAttempts = 0,
+    [int]$MaxMinutes = 0,
     [switch]$Temporary
 )
 
@@ -295,6 +300,7 @@ try {
             $bootGb = $Settings.bootVolumeGb
         }
         $attempt = 0
+        $started = Get-Date
         while (-not $instance) {
             $attempt++
             # Re-check every time: an earlier attempt may have created the VM even if the wait failed.
@@ -327,6 +333,9 @@ try {
 
                 if ($MaxAttempts -gt 0 -and $attempt -ge $MaxAttempts) {
                     throw "Gave up after $attempt attempts."
+                }
+                if ($MaxMinutes -gt 0 -and ((Get-Date) - $started).TotalMinutes -ge $MaxMinutes) {
+                    throw "Gave up after $attempt attempts ($MaxMinutes min)."
                 }
                 Start-Sleep -Seconds $RetrySeconds
             }

@@ -59,6 +59,7 @@ agent/                    mc-agent: the VM's allowlisted control API (zero depen
 dashboard/                The Hop On SMP web dashboard (Next.js, for Vercel)
 docs/                     Architecture decisions, deploy runbook, off-site backup guide
 .github/workflows/ci.yml  Agent tests, dashboard build, script checks
+.github/workflows/arm-capacity.yml  Retries the Arm VM launch on a schedule until it succeeds
 ```
 
 ## Backups
@@ -111,6 +112,11 @@ Free-tier guardrails built into the script:
 Resource IDs and the VM's public IP are written to `infra/oci/state.json`, which is git-ignored.
 The server's IP is never committed.
 
+To keep retrying for Arm capacity without leaving a computer on, the
+[`Hunt for Arm capacity`](.github/workflows/arm-capacity.yml) workflow runs the same script on
+GitHub Actions every 6 hours and turns itself off once the VM exists. Setup:
+[docs/arm-capacity-workflow.md](docs/arm-capacity-workflow.md).
+
 ## Updating a live server
 
 ```powershell
@@ -136,7 +142,8 @@ bash server/test/mc-backup.test.sh && bash server/test/mc-offsite.test.sh   # Li
 3. ~~Migrate the world from Aternos~~
 4. ~~Backups: local every 6 hours, encrypted off-site daily, restore drill~~
 5. Failure alerts to Discord (built; needs a webhook URL on the VM)
-6. Move from the temporary VM to the Always Free Arm VM when capacity appears
+6. Move from the temporary VM to the Always Free Arm VM when capacity appears (a scheduled
+   workflow now hunts for capacity: [docs/arm-capacity-workflow.md](docs/arm-capacity-workflow.md))
 7. Dashboard go-live on Vercel ([runbook](docs/dashboard-deploy-runbook.md))
 8. Tailscale for admin SSH; close public port 22
 9. Maybe: an MCP server so an AI assistant can drive the same dashboard API
