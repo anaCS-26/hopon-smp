@@ -21,7 +21,8 @@
     Only report what exists and what would be created. Makes no changes.
 
 .PARAMETER RetrySeconds
-    Seconds to wait between launch attempts when Oracle is out of Arm capacity.
+    Shortest wait between launch attempts when Oracle is out of Arm capacity. The wait grows
+    (up to 10 minutes) while Oracle answers TooManyRequests, and shrinks back to this after.
 
 .PARAMETER MaxAttempts
     Give up after this many launch attempts. 0 means keep trying.
@@ -301,6 +302,13 @@ try {
         }
         $attempt = 0
         $started = Get-Date
+        # Oracle caps launch requests per user and answers TooManyRequests when they come too fast.
+        # The pace adapts: half again as long after each TooManyRequests (up to 10 min), a quarter
+        # shorter after each normal answer (down to RetrySeconds). A refused request is a capacity
+        # check that didn't happen, so going faster than Oracle allows gains nothing.
+        $wait = $RetrySeconds
+        $maxWait = [math]::Max($RetrySeconds, 600)
+        $checks = 0; $throttled = 0; $limitStreak = 0
         while (-not $instance) {
             $attempt++
             # Re-check every time: an earlier attempt may have created the VM even if the wait failed.
@@ -323,24 +331,34 @@ try {
             catch {
                 $msg = $_.Exception.Message
                 if ($msg -match 'Out of host capacity|OutOfCapacity') {
-                    Write-Step "Oracle is out of $Shape capacity. Waiting $RetrySeconds s."
+                    $checks++; $limitStreak = 0
+                    $wait = [math]::Max($RetrySeconds, [int][math]::Floor($wait * 0.75))
+                    Write-Step "Oracle is out of $Shape capacity. Waiting $wait s."
                 }
-                elseif ($msg -match 'TooManyRequests|429') {
-                    Write-Step "Rate limited by Oracle. Waiting $($RetrySeconds * 3) s."
-                    Start-Sleep -Seconds ($RetrySeconds * 2)
+                elseif ($msg -match 'TooManyRequests|"status": 429') {
+                    $throttled++
+                    $wait = [math]::Min($maxWait, [int][math]::Ceiling([math]::Max($wait, 1) * 1.5))
+                    Write-Step "Rate limited by Oracle (too many requests). Waiting $wait s."
                 }
                 elseif ($msg -match 'LimitExceeded') {
-                    throw "Oracle reports a service limit was exceeded. Stopping; check the free-tier usage in the console. $msg"
+                    # Oracle sometimes answers LimitExceeded while it is out of capacity, even with no
+                    # A1 instance in the tenancy. Only a run of them means a real limit problem.
+                    $limitStreak++
+                    if ($limitStreak -ge 5) {
+                        throw "Oracle reported a service limit exceeded $limitStreak times in a row. Stopping; check the free-tier usage in the console. $msg"
+                    }
+                    Write-Step "Oracle answered LimitExceeded ($limitStreak in a row; it does this now and then while out of capacity). Waiting $wait s."
                 }
                 else { throw }
 
+                $tally = "$attempt attempts: $checks capacity checks, $throttled rate-limited"
                 if ($MaxAttempts -gt 0 -and $attempt -ge $MaxAttempts) {
-                    throw "Gave up after $attempt attempts."
+                    throw "Gave up after $tally."
                 }
                 if ($MaxMinutes -gt 0 -and ((Get-Date) - $started).TotalMinutes -ge $MaxMinutes) {
-                    throw "Gave up after $attempt attempts ($MaxMinutes min)."
+                    throw "Gave up after $tally ($MaxMinutes min)."
                 }
-                Start-Sleep -Seconds $RetrySeconds
+                Start-Sleep -Seconds $wait
             }
         }
         Write-Step "Instance is $($instance.'lifecycle-state')"

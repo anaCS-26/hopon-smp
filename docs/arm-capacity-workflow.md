@@ -5,12 +5,21 @@ sometimes for days. Instead of leaving a laptop on, the
 [`Hunt for Arm capacity`](../.github/workflows/arm-capacity.yml) workflow runs the same script on
 GitHub's runners:
 
-- Each run retries the launch every 60 seconds for about 5.5 hours. When it finds no capacity it
-  ends green and starts the next run itself, so the hunt never pauses.
+- Each run retries the launch for about 5.5 hours. When it finds no capacity it ends green and
+  starts the next run itself, so the hunt never pauses.
 - A 6-hourly schedule restarts the chain if it ever breaks, for example after a red run.
   (GitHub delays and sometimes drops scheduled runs, so the schedule alone left long gaps.)
 - Each attempt is one launch request. The OCI CLI's own retries are off for the launch, because
   they turned each attempt into a burst of up to 7 requests and tripped Oracle's rate limit.
+- **"Rate limited by Oracle" is normal.** Oracle caps launch requests per user and doesn't say
+  where the cap is. The script waits half again as long after each one (up to 10 minutes) and
+  eases back to 60 seconds after normal answers, so it settles at the pace Oracle allows. Going
+  faster gets more refusals, not more capacity checks.
+- Oracle sometimes answers `LimitExceeded` while it's out of capacity, even with no Arm VM. The
+  script rides that out and only stops after 5 in a row.
+- Each run's summary shows what it did, for example
+  `Gave up after 170 attempts: 140 capacity checks, 30 rate-limited (320 min)`.
+  **Capacity checks** is the number that matters.
 - When the VM launches, it posts to Discord (if `DISCORD_WEBHOOK_URL` is set) and turns the
   workflow off. It also turns itself off if it finds the Arm VM already exists.
 - The script's guardrails still apply: at most one A1 instance, at most 2 OCPU / 12 GB, and a
