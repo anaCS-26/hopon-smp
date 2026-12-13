@@ -5,8 +5,12 @@ sometimes for days. Instead of leaving a laptop on, the
 [`Hunt for Arm capacity`](../.github/workflows/arm-capacity.yml) workflow runs the same script on
 GitHub's runners:
 
-- Every 6 hours a run starts and retries the launch every 60 seconds for about 5.5 hours.
-- When a run finds no capacity it ends green, and the next run carries on.
+- Each run retries the launch every 60 seconds for about 5.5 hours. When it finds no capacity it
+  ends green and starts the next run itself, so the hunt never pauses.
+- A 6-hourly schedule restarts the chain if it ever breaks, for example after a red run.
+  (GitHub delays and sometimes drops scheduled runs, so the schedule alone left long gaps.)
+- Each attempt is one launch request. The OCI CLI's own retries are off for the launch, because
+  they turned each attempt into a burst of up to 7 requests and tripped Oracle's rate limit.
 - When the VM launches, it posts to Discord (if `DISCORD_WEBHOOK_URL` is set) and turns the
   workflow off. It also turns itself off if it finds the Arm VM already exists.
 - The script's guardrails still apply: at most one A1 instance, at most 2 OCPU / 12 GB, and a
@@ -68,7 +72,8 @@ start the first run right away from Actions → *Hunt for Arm capacity* → **Ru
   limit. GitHub emails you about red runs.
 - **Your home IP changed:** update `OCI_ADMIN_CIDR`. Each run rewrites the security list from this
   secret, just as a local `provision.ps1` run does.
-- **Stop hunting:** Actions → *Hunt for Arm capacity* → ⋯ → **Disable workflow**.
+- **Stop hunting:** Actions → *Hunt for Arm capacity* → ⋯ → **Disable workflow**. The run in
+  progress finishes, and the next one can't start.
 - **GitHub turns off scheduled workflows after 60 days without a commit** to a public repo. If that
   happens, enable it again from the same menu.
 

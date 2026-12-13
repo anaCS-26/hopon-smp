@@ -114,7 +114,7 @@ The server's IP is never committed.
 
 To keep retrying for Arm capacity without leaving a computer on, the
 [`Hunt for Arm capacity`](.github/workflows/arm-capacity.yml) workflow runs the same script on
-GitHub Actions every 6 hours and turns itself off once the VM exists. Setup:
+GitHub Actions around the clock and turns itself off once the VM exists. Setup:
 [docs/arm-capacity-workflow.md](docs/arm-capacity-workflow.md).
 
 ## Updating a live server

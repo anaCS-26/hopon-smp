@@ -308,6 +308,8 @@ try {
             if ($instance) { Write-Step "Instance appeared: $($Names.Instance)"; break }
 
             Write-Step "Launch attempt $attempt"
+            # --no-retry: the CLI would otherwise repeat a refused launch up to 7 times with backoff
+            # (about 95 s per attempt), which is what trips Oracle's rate limit. This loop retries instead.
             try {
                 $instance = (Invoke-Oci compute instance launch --compartment-id $CompartmentId `
                         --availability-domain $ad --display-name $Names.Instance --hostname-label $HostnameLabel `
@@ -315,7 +317,8 @@ try {
                         --image-id $image.id --boot-volume-size-in-gbs $bootGb `
                         --subnet-id $subnet.id --assign-public-ip true `
                         --ssh-authorized-keys-file $SshKeyPath `
-                        --wait-for-state RUNNING --max-wait-seconds 900).data
+                        --wait-for-state RUNNING --max-wait-seconds 900 `
+                        --no-retry).data
             }
             catch {
                 $msg = $_.Exception.Message
