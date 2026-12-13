@@ -21,8 +21,8 @@
     Only report what exists and what would be created. Makes no changes.
 
 .PARAMETER RetrySeconds
-    Shortest wait between launch attempts when Oracle is out of Arm capacity. The wait grows
-    (up to 10 minutes) while Oracle answers TooManyRequests, and shrinks back to this after.
+    Shortest wait between launch attempts when Oracle is out of Arm capacity. The wait doubles
+    (up to 10 minutes) after each TooManyRequests and eases back towards this after normal answers.
 
 .PARAMETER MaxAttempts
     Give up after this many launch attempts. 0 means keep trying.
@@ -302,10 +302,11 @@ try {
         }
         $attempt = 0
         $started = Get-Date
-        # Oracle caps launch requests per user and answers TooManyRequests when they come too fast.
-        # The pace adapts: half again as long after each TooManyRequests (up to 10 min), a quarter
-        # shorter after each normal answer (down to RetrySeconds). A refused request is a capacity
-        # check that didn't happen, so going faster than Oracle allows gains nothing.
+        # Oracle caps launch requests per user (observed: about one every 3 minutes) and answers
+        # TooManyRequests when they come faster. Capacity checks per hour are set by that cap, not
+        # by this loop, so the pace only decides how many requests get refused. It doubles after
+        # each TooManyRequests (up to 10 min) and eases back 10% after each normal answer (down to
+        # RetrySeconds), settling just above the cap with few refusals.
         $wait = $RetrySeconds
         $maxWait = [math]::Max($RetrySeconds, 600)
         $checks = 0; $throttled = 0; $limitStreak = 0
@@ -332,12 +333,12 @@ try {
                 $msg = $_.Exception.Message
                 if ($msg -match 'Out of host capacity|OutOfCapacity') {
                     $checks++; $limitStreak = 0
-                    $wait = [math]::Max($RetrySeconds, [int][math]::Floor($wait * 0.75))
+                    $wait = [math]::Max($RetrySeconds, [int][math]::Floor($wait * 0.9))
                     Write-Step "Oracle is out of $Shape capacity. Waiting $wait s."
                 }
                 elseif ($msg -match 'TooManyRequests|"status": 429') {
                     $throttled++
-                    $wait = [math]::Min($maxWait, [int][math]::Ceiling([math]::Max($wait, 1) * 1.5))
+                    $wait = [math]::Min($maxWait, [int][math]::Max($wait, 1) * 2)
                     Write-Step "Rate limited by Oracle (too many requests). Waiting $wait s."
                 }
                 elseif ($msg -match 'LimitExceeded') {

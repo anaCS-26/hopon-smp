@@ -12,9 +12,10 @@ GitHub's runners:
 - Each attempt is one launch request. The OCI CLI's own retries are off for the launch, because
   they turned each attempt into a burst of up to 7 requests and tripped Oracle's rate limit.
 - **"Rate limited by Oracle" is normal.** Oracle caps launch requests per user and doesn't say
-  where the cap is. The script waits half again as long after each one (up to 10 minutes) and
-  eases back to 60 seconds after normal answers, so it settles at the pace Oracle allows. Going
-  faster gets more refusals, not more capacity checks.
+  where the cap is; the first runs suggest about one every 3 minutes, so roughly 20 capacity
+  checks an hour. That cap sets how many checks you get. Asking faster only adds refusals.
+  The script doubles its wait after each refusal (up to 10 minutes) and eases back 10% after
+  each normal answer, so it settles just above the cap and few requests are refused.
 - Oracle sometimes answers `LimitExceeded` while it's out of capacity, even with no Arm VM. The
   script rides that out and only stops after 5 in a row.
 - Each run's summary shows what it did, for example
