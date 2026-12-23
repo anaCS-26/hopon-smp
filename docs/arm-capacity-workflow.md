@@ -7,22 +7,25 @@ GitHub's runners:
 
 - Each run retries the launch for about 5.5 hours. When it finds no capacity it ends green and
   starts the next run itself, so the hunt never pauses.
-- A 6-hourly schedule restarts the chain if it ever breaks, for example after a red run.
+- After an unexpected error the run goes red, waits 5 minutes and starts the next one. If that one
+  fails too, the chain stops there, so a lasting problem can't fail over and over.
+- A 6-hourly schedule restarts the chain if it ever breaks, for example after two red runs.
   (GitHub delays and sometimes drops scheduled runs, so the schedule alone left long gaps.)
 - Each attempt is one launch request. The OCI CLI's own retries are off for the launch, because
   they turned each attempt into a burst of up to 7 requests and tripped Oracle's rate limit.
 - **"Rate limited by Oracle" is normal.** Oracle caps launch requests per user and doesn't say
-  where the cap is; the first runs suggest about one every 3 minutes, so roughly 20 capacity
-  checks an hour. That cap sets how many checks you get. Asking faster only adds refusals.
+  where the cap is. In practice the hunt gets about 28 capacity checks an hour, or 150 a run.
+  That cap sets how many checks you get. Asking faster only adds refusals.
   The script doubles its wait after each refusal (up to 10 minutes) and eases back 10% after
   each normal answer, so it settles just above the cap and few requests are refused.
 - Oracle sometimes answers `LimitExceeded` while it's out of capacity, even with no Arm VM. The
   script rides that out and only stops after 5 in a row.
 - Each run's summary shows what it did, for example
-  `Gave up after 170 attempts: 140 capacity checks, 30 rate-limited (320 min)`.
+  `Gave up after 175 attempts: 150 capacity checks, 25 rate-limited (320 min)`.
   **Capacity checks** is the number that matters.
 - When the VM launches, it posts to Discord (if `DISCORD_WEBHOOK_URL` is set) and turns the
-  workflow off. It also turns itself off if it finds the Arm VM already exists.
+  workflow off. It does the same if it finds the Arm VM already exists, in case the run that
+  launched it failed before it could post.
 - The script's guardrails still apply: at most one A1 instance, at most 2 OCPU / 12 GB, and a
   re-check before every launch attempt.
 
@@ -70,6 +73,10 @@ Optional repository **variables** (not secrets) override the VM size: `OCI_OCPUS
 `OCI_MEMORY_GB` (12), `OCI_BOOT_VOLUME_GB` (100) and `OCI_UBUNTU_VERSION` (26.04). Keep the boot
 volume plus the temporary VM's 50 GB within the free 200 GB.
 
+This repo sets `OCI_OCPUS` to 1 and `OCI_MEMORY_GB` to 6: any slot that fits 2 OCPU / 12 GB also
+fits the smaller size, so asking for less can only improve the odds. The VM can be resized later,
+if Oracle has room. A change applies from the next run, not the one in progress.
+
 ### 2. Merge to `main`
 
 GitHub only runs scheduled workflows from the default branch. Once the workflow is on `main`,
@@ -92,3 +99,6 @@ start the first run right away from Actions → *Hunt for Arm capacity* → **Ru
 The workflow has already disabled itself. On your laptop, run `./infra/oci/provision.ps1` once.
 It finds the instance, launches nothing, and writes `infra/oci/state.json` with the new public IP.
 Then carry on with `server/setup-minecraft.sh` and move the world over from the temporary VM.
+
+On a 6 GB VM, pass `HEAP=3G` to `setup-minecraft.sh`. Its default of 6G is meant for 12 GB, and the
+server claims its whole heap at startup, so it wouldn't fit.
