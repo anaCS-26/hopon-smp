@@ -5,7 +5,8 @@ name: Hunt for Arm capacity
 # so the hunt is continuous. After an unexpected error it also starts the next run, unless the run
 # before it failed too. The 6-hourly schedule only restarts the chain if it ever breaks
 # (GitHub delays and sometimes drops scheduled runs).
-# Once the VM exists the workflow posts to Discord (if configured) and disables itself.
+# Once the VM exists the workflow posts to Discord (if configured) and disables itself. It also posts
+# when a run fails.
 #
 # Setup and the secrets it needs: docs/arm-capacity-workflow.md
 #
@@ -170,6 +171,7 @@ jobs:
       # After an error, only restart if the run before this one didn't fail as well, so a lasting
       # problem (a wrong secret, a real service limit) can't fail over and over.
       - name: Start the next run
+        id: next
         if: (success() && steps.hunt.outputs.no_capacity == 'true') || failure()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -188,8 +190,41 @@ jobs:
             echo "This run failed but the previous one was fine. Starting the next run in 5 minutes."
             sleep 300
           fi
-          gh api -X POST "$workflow/dispatches" -f ref="${{ github.event.repository.default_branch }}" \
-            || echo "::warning::Could not start the next run; the 6-hourly schedule will pick it up."
+          if gh api -X POST "$workflow/dispatches" -f ref="${{ github.event.repository.default_branch }}"; then
+            echo "started=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not start the next run; the 6-hourly schedule will pick it up."
+          fi
+
+      # After the restart step, so the message can say what happens next. A lasting problem fails at
+      # most once per scheduled run, so this can't flood the channel.
+      - name: Tell Discord that the run failed
+        if: failure()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          VM_UP: ${{ steps.before.outputs.exists == 'true' || steps.hunt.outputs.launched == 'true' }}
+          RESTARTED: ${{ steps.next.outputs.started }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "No DISCORD_WEBHOOK_URL secret; skipping."
+            exit 0
+          fi
+          if [ "$VM_UP" = "true" ]; then
+            what="⚠️ The Arm VM is up, but the hunt failed while finishing off."
+          else
+            what="⚠️ An Arm hunt run failed before it could confirm a VM."
+          fi
+          if [ "$RESTARTED" = "true" ]; then
+            next="It has restarted itself, so there is nothing to do unless this repeats."
+          else
+            next="It has not restarted itself. The schedule tries again within about 6 hours, but this probably needs a look."
+          fi
+          # The text has no quotes or backslashes, so this is valid JSON as it stands.
+          # <...> stops Discord adding a preview of the link.
+          curl -fsS --max-time 20 --retry 3 -H 'Content-Type: application/json' \
+            -d "{\"content\":\"$what $next <$RUN_URL>\"}" "$DISCORD_WEBHOOK_URL" \
+            || echo "::warning::Could not post the failure to Discord."
 
       - name: Remove the key and config from the runner
         if: always()

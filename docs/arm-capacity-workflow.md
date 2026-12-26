@@ -53,7 +53,7 @@ Most values are in your `~/.oci/config` (the scoped IAM user's profile) and
 | `OCI_COMPARTMENT_OCID` | `compartmentId` from `settings.json` |
 | `OCI_ADMIN_CIDR` | `adminCidr` from `settings.json`, for example `203.0.113.10/32` |
 | `SSH_PUBLIC_KEY` | the contents of `~/.ssh/oracle_mc.pub` (the **.pub** file, never the private key) |
-| `DISCORD_WEBHOOK_URL` | *(optional)* a Discord channel webhook, to hear when the VM is up |
+| `DISCORD_WEBHOOK_URL` | *(optional)* a Discord channel webhook, to hear when the VM is up or a run fails |
 
 Or, with the [GitHub CLI](https://cli.github.com/) from PowerShell in the repo folder:
 
@@ -86,7 +86,8 @@ start the first run right away from Actions → *Hunt for Arm capacity* → **Ru
 
 - **Is it working?** Actions → *Hunt for Arm capacity*. A green run with "No Arm capacity this
   run" in its summary is normal. A red run means a real error, such as a wrong secret or a free-tier
-  limit. GitHub emails you about red runs.
+  limit. GitHub emails you about red runs, and they post to Discord too (if `DISCORD_WEBHOOK_URL` is
+  set), saying whether the hunt restarted itself.
 - **Your home IP changed:** update `OCI_ADMIN_CIDR`. Each run rewrites the security list from this
   secret, just as a local `provision.ps1` run does.
 - **Is the Discord link still good?** Actions → *Check the Discord webhook* → **Run workflow**. It looks
