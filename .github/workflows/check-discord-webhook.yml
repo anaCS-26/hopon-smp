@@ -1,0 +1,38 @@
+name: Check the Discord webhook
+
+# Run by hand to confirm the DISCORD_WEBHOOK_URL secret still works. It only reads the webhook
+# (a GET), so nothing is posted to Discord.
+#
+# This repo is public, so these logs are public. Discord's answer contains the webhook's token and
+# channel, so it is thrown away and only the HTTP status is printed.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Look up the webhook without posting
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask Discord whether the webhook exists
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::error::The DISCORD_WEBHOOK_URL secret is not set."
+            exit 1
+          fi
+          pattern='^https://([a-z]+\.)?discord(app)?\.com/api/(v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+/?(\?[^[:space:]]*)?$'
+          if ! [[ "$DISCORD_WEBHOOK_URL" =~ $pattern ]]; then
+            echo "::error::DISCORD_WEBHOOK_URL doesn't look like a Discord webhook link."
+            exit 1
+          fi
+          status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --retry 3 "$DISCORD_WEBHOOK_URL")" || true
+          case "$status" in
+            200) echo "The webhook works (HTTP 200). Nothing was posted." ;;
+            401|404) echo "::error::Discord doesn't recognise this webhook (HTTP $status). Create a new one and update the secret."; exit 1 ;;
+            *) echo "::error::Could not tell: Discord answered HTTP $status. Try again later."; exit 1 ;;
+          esac

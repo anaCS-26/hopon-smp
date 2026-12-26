@@ -89,6 +89,8 @@ start the first run right away from Actions → *Hunt for Arm capacity* → **Ru
   limit. GitHub emails you about red runs.
 - **Your home IP changed:** update `OCI_ADMIN_CIDR`. Each run rewrites the security list from this
   secret, just as a local `provision.ps1` run does.
+- **Is the Discord link still good?** Actions → *Check the Discord webhook* → **Run workflow**. It looks
+  the webhook up without posting anything. Green means it works.
 - **Stop hunting:** Actions → *Hunt for Arm capacity* → ⋯ → **Disable workflow**. The run in
   progress finishes, and the next one can't start.
 - **GitHub turns off scheduled workflows after 60 days without a commit** to a public repo. If that
