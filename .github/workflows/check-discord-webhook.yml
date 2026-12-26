@@ -1,19 +1,24 @@
 name: Check the Discord webhook
 
 # Run by hand to confirm the DISCORD_WEBHOOK_URL secret still works. It only reads the webhook
-# (a GET), so nothing is posted to Discord.
+# (a GET), so nothing is posted to Discord unless you tick "Post a test message".
 #
 # This repo is public, so these logs are public. Discord's answer contains the webhook's token and
 # channel, so it is thrown away and only the HTTP status is printed.
 
 on:
   workflow_dispatch:
+    inputs:
+      post_test:
+        description: Post a test message
+        type: boolean
+        default: false
 
 permissions: {}
 
 jobs:
   check:
-    name: Look up the webhook without posting
+    name: Check the webhook
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -32,7 +37,18 @@ jobs:
           fi
           status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --retry 3 "$DISCORD_WEBHOOK_URL")" || true
           case "$status" in
-            200) echo "The webhook works (HTTP 200). Nothing was posted." ;;
+            200) echo "The webhook exists (HTTP 200)." ;;
             401|404) echo "::error::Discord doesn't recognise this webhook (HTTP $status). Create a new one and update the secret."; exit 1 ;;
             *) echo "::error::Could not tell: Discord answered HTTP $status. Try again later."; exit 1 ;;
           esac
+
+      # Sent the same way as the real alert in arm-capacity.yml.
+      - name: Post a test message
+        if: inputs.post_test
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          curl -fsS --retry 3 -H 'Content-Type: application/json' \
+            -d '{"content":"Test only: the Arm hunt can post here. There is no VM yet."}' \
+            "$DISCORD_WEBHOOK_URL"
+          echo "Discord accepted the test message."
